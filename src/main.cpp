@@ -36,7 +36,11 @@ MainMenu mainMenu;
 #ifndef VSPI
 #define VSPI FSPI
 #endif
-#ifdef USE_HSPI_PORT
+#if defined(DISPLAY_DEVICE_CYD_3248W535C) && defined(CONFIG_IDF_TARGET_ESP32S3)
+// Arduino_ESP32QSPI uses SPI2 (FSPI) for the panel. Keep the onboard SD on SPI3.
+SPIClass sdcardSPI(HSPI);
+SPIClass AUX_SPI(FSPI);
+#elif defined(USE_HSPI_PORT)
 // The display owns HSPI (SPIClass() defaults to HSPI): mounting the SD on it would re-route the
 // HSPI MISO input to the SD card's pin and break every device that shares the display MISO
 // (e.g. the XPT2046 touchscreen).
@@ -163,6 +167,7 @@ volatile int tftHeight = TFT_WIDTH;
 
 #include "core/bus_HAL.h"
 #include "core/display.h"
+#include "core/epaper.h"
 #include "core/led_control.h"
 #include "core/mykeyboard.h"
 #include "core/sd_functions.h"
@@ -293,6 +298,9 @@ void boot_screen_anim() {
     // checks for boot.jpg in SD and LittleFS for customization
     int boot_img = 0;
     bool drawn = false;
+#if !defined(LITE_VERSION)
+    bool smallShown = false, largeShown = false;
+#endif
     if (sdcardMounted) {
         if (SD.exists("/boot.jpg")) boot_img = 1;
         else if (SD.exists("/boot.gif")) boot_img = 3;
@@ -340,7 +348,7 @@ void boot_screen_anim() {
             tft.drawRect(2 * tftWidth / 3, tftHeight / 2, 2, 2, bruceConfig.priColor);
         if (!boot_img && (millis() - i > 2700) && (millis() - i) < 2900)
             tft.fillRect(0, 45, tftWidth, tftHeight - 45, bruceConfig.bgColor);
-        if (!boot_img && (millis() - i > 2900) && (millis() - i) < 3400)
+        if (!boot_img && (millis() - i > 2900) && (millis() - i) < 3400 && !smallShown) {
             tft.drawXBitmap(
                 2 * tftWidth / 3 - 30,
                 5 + tftHeight / 2,
@@ -350,8 +358,13 @@ void boot_screen_anim() {
                 bruceConfig.bgColor,
                 bruceConfig.priColor
             );
+#if defined(GUITION_AUTO_CANVAS)
+            tft.display(true);
+            smallShown = true;
+#endif
+        }
         if (!boot_img && (millis() - i > 3400) && (millis() - i) < 3600) tft.fillScreen(bruceConfig.bgColor);
-        if (!boot_img && (millis() - i > 3600))
+        if (!boot_img && (millis() - i > 3600) && !largeShown) {
             tft.drawXBitmap(
                 (tftWidth - 238) / 2,
                 (tftHeight - 133) / 2,
@@ -361,6 +374,28 @@ void boot_screen_anim() {
                 bruceConfig.bgColor,
                 bruceConfig.priColor
             );
+#if defined(GUITION_AUTO_CANVAS)
+            // The 237 x 133 splash ends mid-fin. Join its top-row edges at x=93 and x=121.
+#if bits_width == 237 && bits_height == 133
+            const int sharkY = (tftHeight - bits_height) / 2;
+            if (sharkY >= 45 + 20) {
+                static const uint8_t finTip[] = {
+                    0xE1, 0xFF, 0xFF, 0xFF, 0x01, 0xFF, 0xFF, 0xFF, 0x63, 0xFC, 0xFF, 0xFF, 0xE3, 0xF1, 0xFF, 0xFF,
+                    0xC7, 0xC7, 0xFF, 0xFF, 0xC7, 0x3F, 0xFF, 0xFF, 0xC7, 0xFE, 0xFC, 0xFF, 0xC7, 0xFF, 0xF9, 0xFF,
+                    0xC7, 0xFF, 0xE7, 0xFF, 0xC7, 0xFF, 0xCF, 0xFF, 0xC7, 0xFF, 0x9F, 0xFF, 0xC7, 0xEF, 0x3F, 0xFF,
+                    0xC7, 0xFF, 0x7F, 0xFE, 0xC7, 0xFF, 0xFF, 0xFC, 0x47, 0xFF, 0xFF, 0xF9, 0xC7, 0xFF, 0xFF, 0xF3,
+                    0xC7, 0xFF, 0xFF, 0xF3, 0xE3, 0x7F, 0xFF, 0xE7, 0xE3, 0xFB, 0xFF, 0xCF, 0xE3, 0xFF, 0xFF, 0x9F,
+                };
+                tft.drawXBitmap(
+                    (tftWidth - 238) / 2 + 91, sharkY - 20, finTip, 32, 20,
+                    bruceConfig.bgColor, bruceConfig.priColor
+                );
+            }
+#endif
+            tft.display(true);
+            largeShown = true;
+#endif
+        }
 #endif
         if (check(AnyKeyPress)) // If any key or M5 key is pressed, it'll jump the boot screen
         {
@@ -368,6 +403,9 @@ void boot_screen_anim() {
             delay(10);
             return;
         }
+#if defined(GUITION_AUTO_CANVAS) && !defined(LITE_VERSION)
+        if (!boot_img) delay(10);
+#endif
     }
 
     // Clear splashscreen
@@ -421,6 +459,11 @@ void init_clock() {
 void init_led() {
 #ifdef HAS_RGB_LED
     beginLed();
+#if defined(BRUCE_LED_MASTER_TOGGLE)
+    // Reaper: the rear red LED rail follows its own toggle (independent of the
+    // WS2812 chain); this runs after ioExpander.init() lit it.
+    applyBackLed(bruceConfig.backLedEnabled);
+#endif
 #endif
 }
 
@@ -495,6 +538,7 @@ void setup() {
     // bruceConfig is not read yet.. just to show something on screen due to long boot time
     tft.setTextColor(TFT_PURPLE, TFT_BLACK);
     tft.drawCentreString("Booting", tft.width() / 2, tft.height() / 2, 1);
+    epaperStartRefreshTask(); // e-paper only: pushes the framebuffer to the glass (core/epaper.h)
     RAM_LOG("first-display-elem"); // first element drawn on screen
 
     _pre_storage_gpio();

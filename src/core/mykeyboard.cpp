@@ -1,4 +1,5 @@
 #include "mykeyboard.h"
+#include "core/epaper.h"
 #include "core/utils.h"
 #include "core/wifi/webInterface.h"
 #include "modules/ir/TV-B-Gone.h"
@@ -463,6 +464,7 @@ String generalKeyboard(
     max_FM_size = tftWidth / (LW * FM) - 1;
     max_FP_size = tftWidth / (LW)-2;
     resetTftDisplay();
+    epaperRequestFullRefresh(); // e-paper: wipe the previous screen's ghosts (no-op elsewhere)
     touchPoint.Clear();
 
     /* SUPPORT VARIABLES */
@@ -588,9 +590,11 @@ String generalKeyboard(
 
     tft.fillScreen(bruceConfig.bgColor); // reset the screen
 
+#if !HAS_1_BUTTON && defined(HAS_3_BUTTONS)
     uint8_t longNextPress = 0;
     uint8_t longPrevPress = 0;
     unsigned long LongPressTmp = millis();
+#endif
 
     // main loop
     while (1) {
@@ -602,6 +606,9 @@ String generalKeyboard(
             tft.setTextColor(getComplementaryColor2(bruceConfig.bgColor), bruceConfig.bgColor);
             tft.setTextSize(FM);
 
+            // Caps swaps every key's glyph, and some keys have no glyph in the other case
+            // (drawString("") paints nothing): the whole key grid is repainted below.
+            const bool capsChanged = caps != last_caps;
             // Draw the top row buttons_strings
             if (y < 0 || old_y < 0 || caps != last_caps || direction != last_dir) {
                 last_caps = caps;
@@ -644,8 +651,20 @@ String generalKeyboard(
                         getComplementaryColor2(bruceConfig.bgColor)
                     );
                 } else if (caps) {
+#if defined(E_PAPER_DISPLAY)
+                    // 1-bit panel: grey turns into specks; mark the active state with an inner frame
+                    tft.drawRect(
+                        btns_layout[1][0] + 2,
+                        4,
+                        btns_layout[1][1] - 4,
+                        KBLH - 4,
+                        getComplementaryColor2(bruceConfig.bgColor)
+                    );
+                    tft.setTextColor(getComplementaryColor2(bruceConfig.bgColor), bruceConfig.bgColor);
+#else
                     tft.fillRect(btns_layout[1][0], 2, btns_layout[1][1], KBLH, TFT_DARKGREY);
                     tft.setTextColor(getComplementaryColor2(bruceConfig.bgColor), TFT_DARKGREY);
+#endif
                 } else tft.setTextColor(getComplementaryColor2(bruceConfig.bgColor), bruceConfig.bgColor);
                 tft.drawString(caps ? "ab" : "A@", btns_layout[1][2], top_button_text_y);
                 // DEL
@@ -696,8 +715,20 @@ String generalKeyboard(
                         getComplementaryColor2(bruceConfig.bgColor)
                     );
                 } else if (!direction) {
+#if defined(E_PAPER_DISPLAY)
+                    // 1-bit panel: grey turns into specks; mark the active state with an inner frame
+                    tft.drawRect(
+                        btns_layout[5][0] + 2,
+                        4,
+                        btns_layout[5][1] - 4,
+                        KBLH - 4,
+                        getComplementaryColor2(bruceConfig.bgColor)
+                    );
+                    tft.setTextColor(getComplementaryColor2(bruceConfig.bgColor), bruceConfig.bgColor);
+#else
                     tft.fillRect(btns_layout[5][0], 2, btns_layout[5][1], KBLH, TFT_DARKGREY);
                     tft.setTextColor(getComplementaryColor2(bruceConfig.bgColor), TFT_DARKGREY);
+#endif
                 } else tft.setTextColor(getComplementaryColor2(bruceConfig.bgColor), bruceConfig.bgColor);
                 tft.drawString(direction ? "R/D" : "L/U", btns_layout[5][2], top_button_text_y);
 #endif
@@ -780,6 +811,11 @@ String generalKeyboard(
             tft.setTextSize(FM);
 
             // Draw the actual keyboard
+            if (capsChanged) {
+                tft.fillRect(
+                    0, keyboard_start_y, tftWidth, KeyboardHeight * key_height, bruceConfig.bgColor
+                );
+            }
             for (int i = 0; i < KeyboardHeight; i++) {
                 for (int j = 0; j < KeyboardWidth; j++) {
                     // key coordinates
@@ -809,6 +845,11 @@ String generalKeyboard(
             // backup key coordinates
             old_x = x;
             old_y = y;
+
+#if defined(DISPLAY_DEVICE_CYD_3248W535C) && defined(USE_CANVAS)
+            tft.display(true);
+#endif
+
             redraw = false;
         }
 
@@ -834,7 +875,9 @@ String generalKeyboard(
             /* Next-Prev Btns to move in X axis (right-left) */
             else if (check(NextPress)) {
                 NextPress = false;
+#if !HAS_1_BUTTON && defined(HAS_3_BUTTONS)
                 longNextPress = false;
+#endif
                 x++;
                 if ((y < 0 && x >= buttons_number) || x >= KeyboardWidth) x = 0;
                 redraw = true;
@@ -842,7 +885,9 @@ String generalKeyboard(
             /* Down-Up Btns to move in Y axis */
             else if (check(PrevPress)) {
                 PrevPress = false;
+#if !HAS_1_BUTTON && defined(HAS_3_BUTTONS)
                 longPrevPress = false;
+#endif
                 x--;
                 if (y < 0 && x >= buttons_number) x = buttons_number - 1;
                 else if (x < 0) x = KeyboardWidth - 1;

@@ -3,7 +3,7 @@
 ScrollableTextArea::ScrollableTextArea(const String &title)
     : firstVisibleLine{0}, _redraw{true}, _title(title), _fontSize(FP), _startX(BORDER_PAD_X),
       _startY(BORDER_PAD_Y), _width(tftWidth - 2 * BORDER_PAD_X),
-      _height(tftHeight - BORDER_OFFSET_FROM_SCREEN_EDGE - BORDER_PAD_X - BORDER_PAD_Y) {
+      _height(tftHeight - BORDER_OFFSET_BOTTOM - BORDER_PAD_X - BORDER_PAD_Y) {
     drawMainBorder();
 
     if (!_title.isEmpty()) {
@@ -79,6 +79,9 @@ void ScrollableTextArea::show(bool force) {
         yield();
     }
     while (!check(SelPress)) {
+#if defined(DISPLAY_DEVICE_CYD_3248W535C) && defined(TOUCH_CTRL_AXS15231B)
+        if (check(EscPress)) break;
+#endif
         update();
         yield();
     }
